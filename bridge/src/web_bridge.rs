@@ -86,6 +86,7 @@ const ACTIVITY_WATCHER_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const ACTIVITY_WATCHER_MAX_BACKOFF: Duration = Duration::from_secs(30);
 const ACTIVITY_RESUBSCRIBE_DEBOUNCE: Duration = Duration::from_millis(100);
 const ACTIVITY_READ_TIMEOUT: Duration = Duration::from_millis(250);
+const ACTIVITY_PANE_LOOKUP_TIMEOUT: Duration = Duration::from_millis(500);
 const MANAGED_AGENT_SHELL_SETTLE_DELAY: Duration = Duration::from_millis(100);
 const MANAGED_AGENT_SHELL_RETRY_INITIAL_DELAY: Duration = Duration::from_millis(300);
 const MANAGED_AGENT_SHELL_READY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -4096,7 +4097,9 @@ fn run_agent_activity_subscription(
                 if let Some(message) = waiting_reasons.message_from_pane_updated_value(&value) {
                     let _ = state.activity_tx.send(message);
                 } else if let Some(message) = activity_message_from_subscription_value(value) {
-                    waiting_reasons.observe_message(&message);
+                    let message = waiting_reasons.resolve_status_event(message, |pane_id| {
+                        pane_waiting_lookup(&state.api, pane_id)
+                    });
                     if let ActivityMessage::PaneAgentStatusChanged {
                         pane_id,
                         agent_status,
@@ -4121,6 +4124,26 @@ fn run_agent_activity_subscription(
             Err(err) if is_timeout_error(&err) => continue,
             Err(err) => return Err(err.into()),
         }
+    }
+}
+
+/// One bounded `pane.get` so a missing reason never holds a status change long.
+fn pane_waiting_lookup(api: &ApiClient, pane_id: &str) -> Option<PaneInfo> {
+    let request = Request {
+        id: "herdr-web:activity-pane-get".to_string(),
+        method: Method::PaneGet(PaneTarget {
+            pane_id: pane_id.to_string(),
+        }),
+    };
+    let value = api
+        .request_value_with_timeout(&request, ACTIVITY_PANE_LOOKUP_TIMEOUT)
+        .ok()?;
+    match herdr_compat::api::client::parse_response_value(value)
+        .ok()?
+        .result
+    {
+        ResponseResult::PaneInfo { pane } => Some(pane),
+        _ => None,
     }
 }
 
@@ -4207,15 +4230,29 @@ impl WaitingReasons {
         }
     }
 
-    fn observe_message(&mut self, message: &ActivityMessage) {
+    /// Trailboss status events carry no `waiting_for`, so a waiting event
+    /// without one takes the reason from the pane JSON (`lookup`). A failed
+    /// lookup sends no reason, which the browser shows as needs-you.
+    fn resolve_status_event(
+        &mut self,
+        mut message: ActivityMessage,
+        lookup: impl FnOnce(&str) -> Option<PaneInfo>,
+    ) -> ActivityMessage {
         if let ActivityMessage::PaneAgentStatusChanged {
             pane_id,
+            agent_status,
             waiting_for,
             ..
-        } = message
+        } = &mut message
         {
+            if *agent_status != AgentStatus::Waiting {
+                *waiting_for = None;
+            } else if waiting_for.is_none() {
+                *waiting_for = lookup(pane_id).and_then(|pane| pane.waiting_for);
+            }
             self.by_pane.insert(pane_id.clone(), waiting_for.clone());
         }
+        message
     }
 
     fn message_from_pane_updated_value(
@@ -5498,10 +5535,102 @@ mod tests {
             }
         }))
         .unwrap();
-        known.observe_message(&message);
+        known.resolve_status_event(message, |_| None);
         assert!(known
             .message_from_pane_updated_value(&pane_updated_value("waiting", Some("question")))
             .is_none());
+    }
+
+    fn status_event(agent_status: &str, waiting_for: Option<&str>) -> ActivityMessage {
+        let mut data = serde_json::json!({
+            "pane_id": "pane-1",
+            "workspace_id": "workspace-1",
+            "agent_status": agent_status,
+        });
+        if let Some(reason) = waiting_for {
+            data["waiting_for"] = serde_json::json!(reason);
+        }
+        activity_message_from_subscription_value(serde_json::json!({
+            "event": "pane.agent_status_changed",
+            "data": data
+        }))
+        .unwrap()
+    }
+
+    fn waiting_pane(waiting_for: Option<&str>) -> PaneInfo {
+        let mut pane = test_pane("pane-1");
+        pane.agent_status = AgentStatus::Waiting;
+        pane.waiting_for = waiting_for.map(str::to_string);
+        pane
+    }
+
+    fn sent_reason(message: &ActivityMessage) -> serde_json::Value {
+        serde_json::to_value(message).unwrap()["waiting_for"].clone()
+    }
+
+    #[test]
+    fn waiting_status_event_without_reason_uses_pane_get_reason() {
+        let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
+        let mut looked_up = Vec::new();
+        let message = known.resolve_status_event(status_event("waiting", None), |pane_id| {
+            looked_up.push(pane_id.to_string());
+            Some(waiting_pane(Some("background")))
+        });
+        assert_eq!(looked_up, vec!["pane-1"]);
+        assert_eq!(sent_reason(&message), "background");
+        assert!(known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("background")))
+            .is_none());
+    }
+
+    #[test]
+    fn waiting_status_event_sends_no_reason_when_pane_get_fails() {
+        let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
+        let message = known.resolve_status_event(status_event("waiting", None), |_| None);
+        assert_eq!(sent_reason(&message), serde_json::Value::Null);
+        assert_eq!(
+            serde_json::to_value(&message).unwrap()["agent_status"],
+            "waiting"
+        );
+    }
+
+    #[test]
+    fn waiting_status_event_with_reason_skips_pane_get() {
+        let mut known = WaitingReasons::default();
+        let message = known.resolve_status_event(status_event("waiting", Some("question")), |_| {
+            panic!("pane.get must not run when the event carries a reason")
+        });
+        assert_eq!(sent_reason(&message), "question");
+    }
+
+    #[test]
+    fn non_waiting_status_event_clears_tracked_reason() {
+        let mut known = WaitingReasons::from_panes(&[waiting_pane(Some("background"))]);
+        let message = known.resolve_status_event(status_event("working", None), |_| {
+            panic!("pane.get must not run for a non-waiting status")
+        });
+        assert_eq!(sent_reason(&message), serde_json::Value::Null);
+        let again = known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("background")))
+            .expect("background after a cleared reason is a change");
+        assert_eq!(sent_reason(&again), "background");
+    }
+
+    #[test]
+    fn pane_updated_then_status_event_never_sends_null_reason() {
+        let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
+        let mut sent = Vec::new();
+        if let Some(message) = known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("background")))
+        {
+            sent.push(sent_reason(&message));
+        }
+        let message = known.resolve_status_event(status_event("waiting", None), |_| {
+            Some(waiting_pane(Some("background")))
+        });
+        sent.push(sent_reason(&message));
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(|reason| reason == "background"), "{sent:?}");
     }
 
     #[test]
