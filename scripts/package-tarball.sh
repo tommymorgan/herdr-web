@@ -40,6 +40,7 @@ mkdir -p "$STAGE/bin" "$STAGE/share/herdr-web/web"
 cp "$ROOT/bridge/target/release/herdr-web-bridge" "$STAGE/bin/herdr-web-bridge"
 cp -R "$ROOT/web/dist/." "$STAGE/share/herdr-web/web/"
 cp "$ROOT/docs/tarball-readme.md" "$STAGE/README.md"
+cp "$ROOT/LICENSE" "$STAGE/LICENSE"
 
 cat > "$STAGE/bin/herdr-web" <<'WRAPPER'
 #!/usr/bin/env bash

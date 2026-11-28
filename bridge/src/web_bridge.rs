@@ -4232,7 +4232,8 @@ impl WaitingReasons {
 
     /// Trailboss status events carry no `waiting_for`, so a waiting event
     /// without one takes the reason from the pane JSON (`lookup`). A failed
-    /// lookup sends no reason, which the browser shows as needs-you.
+    /// lookup keeps the reason already tracked for this wait (from
+    /// `pane.updated`), else sends none, which the browser shows as needs-you.
     fn resolve_status_event(
         &mut self,
         mut message: ActivityMessage,
@@ -4248,7 +4249,10 @@ impl WaitingReasons {
             if *agent_status != AgentStatus::Waiting {
                 *waiting_for = None;
             } else if waiting_for.is_none() {
-                *waiting_for = lookup(pane_id).and_then(|pane| pane.waiting_for);
+                *waiting_for = match lookup(pane_id) {
+                    Some(pane) => pane.waiting_for,
+                    None => self.by_pane.get(pane_id.as_str()).cloned().flatten(),
+                };
             }
             self.by_pane.insert(pane_id.clone(), waiting_for.clone());
         }
@@ -5584,7 +5588,7 @@ mod tests {
     }
 
     #[test]
-    fn waiting_status_event_sends_no_reason_when_pane_get_fails() {
+    fn waiting_status_event_without_tracked_reason_sends_none_when_pane_get_fails() {
         let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
         let message = known.resolve_status_event(status_event("waiting", None), |_| None);
         assert_eq!(sent_reason(&message), serde_json::Value::Null);
@@ -5592,6 +5596,49 @@ mod tests {
             serde_json::to_value(&message).unwrap()["agent_status"],
             "waiting"
         );
+    }
+
+    #[test]
+    fn waiting_status_event_keeps_tracked_reason_when_pane_get_fails() {
+        let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
+        known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("background")))
+            .expect("background reason is forwarded");
+        let message = known.resolve_status_event(status_event("waiting", None), |_| None);
+        assert_eq!(sent_reason(&message), "background");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pane_waiting_lookup_gives_up_within_timeout_on_silent_socket() {
+        let dir = std::env::temp_dir();
+        let dir = if dir.as_os_str().len() <= 40 {
+            dir
+        } else {
+            PathBuf::from("/tmp")
+        };
+        let socket_path = dir.join(format!("herdr-web-lookup-test-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+        // Accept and hold the connection open without ever answering.
+        let server = thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            thread::sleep(ACTIVITY_PANE_LOOKUP_TIMEOUT * 4);
+            drop(sock);
+        });
+
+        let api = ApiClient::for_socket_path(socket_path.clone());
+        let started = std::time::Instant::now();
+        let pane = pane_waiting_lookup(&api, "pane-1");
+        let elapsed = started.elapsed();
+
+        assert!(pane.is_none());
+        assert!(
+            elapsed < ACTIVITY_PANE_LOOKUP_TIMEOUT * 3,
+            "lookup took {elapsed:?}"
+        );
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&socket_path);
     }
 
     #[test]
@@ -5617,7 +5664,7 @@ mod tests {
     }
 
     #[test]
-    fn pane_updated_then_status_event_never_sends_null_reason() {
+    fn pane_updated_then_status_event_with_successful_lookup_never_sends_null_reason() {
         let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
         let mut sent = Vec::new();
         if let Some(message) = known
