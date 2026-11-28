@@ -99,7 +99,64 @@ describe("parseActivityMessage", () => {
   });
 });
 
+describe("parseActivityMessage waiting_for", () => {
+  const waitingMessage = (extra: Record<string, unknown>) =>
+    parseActivityMessage(
+      JSON.stringify({
+        type: "pane.agent_status_changed",
+        pane_id: "pane-1",
+        workspace_id: "workspace-1",
+        agent_status: "waiting",
+        agent: "omp",
+        title: null,
+        display_agent: null,
+        state_labels: {},
+        ...extra,
+      }),
+    );
+
+  it.each(["background", "question", "a-future-reason"])("keeps waiting_for %s", (reason) => {
+    expect(waitingMessage({ waiting_for: reason })).toMatchObject({ waiting_for: reason });
+  });
+
+  it("treats an absent or non-string waiting_for as no reason", () => {
+    expect(waitingMessage({})).toMatchObject({ agent_status: "waiting", waiting_for: null });
+    expect(waitingMessage({ waiting_for: null })).toMatchObject({ waiting_for: null });
+    expect(waitingMessage({ waiting_for: 7 })).toMatchObject({ waiting_for: null });
+  });
+});
+
 describe("applyActivityMessage", () => {
+  it("applies a wait reason change while the status stays waiting", () => {
+    const data = snapshot([{ ...pane("review", "tab-1", "waiting"), waiting_for: "background" }]);
+    const result = applyActivityMessage(data, {
+      type: "pane.agent_status_changed",
+      pane_id: "review",
+      workspace_id: "workspace-1",
+      agent_status: "waiting",
+      waiting_for: "question",
+      agent: "omp",
+      title: null,
+      display_agent: null,
+      state_labels: {},
+    });
+    expect(result.status).toBe("applied");
+    expect(result.snapshot?.panes[0]).toMatchObject({ agent_status: "waiting", waiting_for: "question" });
+
+    const cleared = applyActivityMessage(result.snapshot, {
+      type: "pane.agent_status_changed",
+      pane_id: "review",
+      workspace_id: "workspace-1",
+      agent_status: "working",
+      waiting_for: null,
+      agent: "omp",
+      title: null,
+      display_agent: null,
+      state_labels: {},
+    });
+    expect(cleared.snapshot?.panes[0].waiting_for).toBeUndefined();
+  });
+
   it("keeps waiting agents visible in pane, tab and workspace activity", () => {
     const data = snapshot([pane("review", "tab-1", "working"), pane("background", "tab-1", "working")]);
     const message = parseActivityMessage(

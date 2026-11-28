@@ -62,6 +62,8 @@ export function parseActivityEventData(data: unknown): ActivityParseResult {
       pane_id: parsed.pane_id,
       workspace_id: parsed.workspace_id,
       agent_status: parsed.agent_status,
+      // Optional Trailboss field; anything but a string means no reason.
+      waiting_for: typeof parsed.waiting_for === "string" ? parsed.waiting_for : null,
       agent: parsed.agent,
       title: parsed.title,
       display_agent: parsed.display_agent,
@@ -114,6 +116,7 @@ function applyPaneAgentStatusChanged(
       ? {
           ...pane,
           agent_status: message.agent_status,
+          waiting_for: message.waiting_for ?? undefined,
           agent: nullableToOptional(message.agent),
           title: nullableToOptional(message.title),
           display_agent: nullableToOptional(message.display_agent),

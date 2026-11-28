@@ -56,7 +56,9 @@
 
   /* Status -> color (matches herdr TUI semantics) */
   --st-blocked: var(--red);
-  --st-waiting: var(--blue);
+  --st-waiting-needs-you: var(--mauve);
+  --st-waiting-background: var(--blue);
+  --st-waiting: var(--st-waiting-needs-you);
   --st-working: var(--yellow);
   --st-done: var(--teal);
   --st-idle: var(--green);
@@ -931,6 +933,15 @@ button {
   justify-self: center;
   border-radius: 3px;
   background: var(--st-unknown);
+}
+
+/* Trailboss wait reason: blue for background work, violet when the user is needed.
+   Set on a row, badge or dot; nested dots and words inherit the color. */
+[data-waiting-reason="background"] {
+  --st-waiting: var(--st-waiting-background);
+}
+[data-waiting-reason="needs_you"] {
+  --st-waiting: var(--st-waiting-needs-you);
 }
 
 .dot[data-status="blocked"] {

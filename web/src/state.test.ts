@@ -13,6 +13,9 @@ import {
   paneTitle,
   sortPanesForPicker,
   spaceSubtitle,
+  statusLabel,
+  waitingReason,
+  aggregateWaitingReason,
 } from "./state";
 import type { PaneInfo, Snapshot, TabInfo, WorkspaceInfo } from "./types";
 
@@ -454,5 +457,39 @@ describe("rename clear heuristics", () => {
     expect(canClearWorkspaceName({ ...workspace("herdr-web"), can_clear_name: false }, panes)).toBe(
       false,
     );
+  });
+});
+
+describe("Trailboss wait reasons", () => {
+  const waiting = (pane_id: string, waiting_for?: string): PaneInfo => ({
+    ...pane(pane_id, false, "waiting"),
+    ...(waiting_for === undefined ? {} : { waiting_for }),
+  });
+
+  it("only a background wait is background; every other wait needs the user", () => {
+    expect(waitingReason(waiting("a", "background"))).toBe("background");
+    expect(waitingReason(waiting("a", "question"))).toBe("needs_you");
+    expect(waitingReason(waiting("a"))).toBe("needs_you");
+    expect(waitingReason(waiting("a", "a-future-reason"))).toBe("needs_you");
+    expect(waitingReason({ ...pane("a", false, "working"), waiting_for: "background" })).toBeUndefined();
+  });
+
+  it("needs-you wins over background in aggregates", () => {
+    expect(aggregateWaitingReason([waiting("a", "background"), waiting("b", "question")])).toBe("needs_you");
+    expect(aggregateWaitingReason([waiting("a", "background"), waiting("b")])).toBe("needs_you");
+    expect(aggregateWaitingReason([waiting("a", "background"), waiting("b", "background")])).toBe(
+      "background",
+    );
+    expect(aggregateWaitingReason([waiting("a", "background"), pane("b", false, "working")])).toBe(
+      "background",
+    );
+    expect(aggregateWaitingReason([pane("a", false, "working")])).toBeUndefined();
+  });
+
+  it("names the two waits differently", () => {
+    expect(statusLabel("waiting", "background")).toBe("background");
+    expect(statusLabel("waiting", "needs_you")).toBe("needs you");
+    expect(statusLabel("waiting")).toBe("needs you");
+    expect(statusLabel("working", "background")).toBe("working");
   });
 });

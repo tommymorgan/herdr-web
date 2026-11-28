@@ -195,6 +195,9 @@ import {
   sortTabsForWorkspace,
   spaceSubtitle,
   statusLabel,
+  waitingReason,
+  aggregateWaitingReason,
+  type WaitingReason,
 } from "./state";
 import type {
   AgentStatus,
@@ -4144,7 +4147,9 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
               <RefreshCw size={18} />
             </button>
           ) : null}
-          {selectedPane ? <StatusBadge status={selectedPane.agent_status} /> : null}
+          {selectedPane ? (
+            <StatusBadge status={selectedPane.agent_status} reason={waitingReason(selectedPane)} />
+          ) : null}
         </header>
         {showSplit && splitCells ? (
           <SplitGrid
@@ -6080,7 +6085,13 @@ function TabBar({
                 onMenu("tab", tab.tab_id, label, rect.left, rect.bottom, canClearTabName(tab));
               }}
             >
-              <span className="dot" data-status={tab.agent_status} />
+              <span
+                className="dot"
+                data-status={tab.agent_status}
+                data-waiting-reason={aggregateWaitingReason(
+                  snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id),
+                )}
+              />
               <span className="tabbar-name">{label}</span>
             </button>
           );
@@ -6837,6 +6848,7 @@ function Switcher({
             }
             bridgeColor={showBridgeInWorkspaceHeader ? group.bridgeColor : undefined}
             status={group.workspace.agent_status}
+            waitingReason={aggregateWaitingReason(group.tabs.flatMap((tab) => tab.panes))}
             count={paneCount}
             collapsed={collapsed}
             nested={nestedHeader}
@@ -7198,6 +7210,7 @@ function Switcher({
       workspace={entry.workspace}
       bridgeLabel={showBridgeLabel ? entry.view.runtime.label : undefined}
       agentCount={entry.workspacePanes.filter(isAgentPane).length}
+      waitingReason={aggregateWaitingReason(entry.workspacePanes)}
       active={entry.active}
       attention={countAttention(entry.workspacePanes)}
       reorderMember={reorderMember}
@@ -7263,7 +7276,11 @@ function Switcher({
           <span className="brand-mark">
             <img className="brand-logo" src="/herdr-logo.svg" alt="" aria-hidden="true" />
             <span className="brand-title">
-              <span className="brand-dot dot" data-status={roll} />
+              <span
+                className="brand-dot dot"
+                data-status={roll}
+                data-waiting-reason={aggregateWaitingReason(panes)}
+              />
               herdr-web
             </span>
           </span>
@@ -8809,6 +8826,7 @@ function GroupHeader({
   label,
   bridgeColor,
   status,
+  waitingReason,
   count,
   collapsed,
   nested = false,
@@ -8817,6 +8835,7 @@ function GroupHeader({
   label: string;
   bridgeColor?: string;
   status?: AgentStatus;
+  waitingReason?: WaitingReason;
   count: number;
   collapsed: boolean;
   nested?: boolean;
@@ -8845,9 +8864,11 @@ function GroupHeader({
           aria-hidden="true"
         />
       ) : status ? (
-        <span className="dot" data-status={status} />
+        <span className="dot" data-status={status} data-waiting-reason={waitingReason} />
       ) : null}
-      {bridgeColor && status ? <span className="dot" data-status={status} /> : null}
+      {bridgeColor && status ? (
+        <span className="dot" data-status={status} data-waiting-reason={waitingReason} />
+      ) : null}
       <span className="grp-space-name">{label}</span>
       <span className="grp-space-count mono">{count}</span>
       <span className="grp-space-line" />
@@ -8859,6 +8880,7 @@ function SpaceRow({
   workspace,
   bridgeLabel,
   agentCount,
+  waitingReason: spaceWaitingReason,
   active,
   attention,
   index,
@@ -8881,6 +8903,7 @@ function SpaceRow({
   workspace: WorkspaceInfo;
   bridgeLabel?: string;
   agentCount: number;
+  waitingReason?: WaitingReason;
   active: boolean;
   attention: number;
   index: number;
@@ -8930,7 +8953,11 @@ function SpaceRow({
             }
           : press)}
       >
-        <span className="dot" data-status={workspace.agent_status} />
+        <span
+          className="dot"
+          data-status={workspace.agent_status}
+          data-waiting-reason={spaceWaitingReason}
+        />
         <span className="space-body">
           <span className="space-name">{workspace.label}</span>
           <span className="space-sub mono">
@@ -9017,6 +9044,7 @@ function PaneRow({
       type="button"
       data-active={active}
       data-status={pane.agent_status}
+      data-waiting-reason={waitingReason(pane)}
       style={{ animationDelay: `${Math.min(index, 14) * 22}ms` }}
       {...press}
     >
@@ -9029,7 +9057,7 @@ function PaneRow({
       </span>
       {isLoud(pane.agent_status) ? (
         <span className="pane-word" data-status={pane.agent_status}>
-          {statusLabel(pane.agent_status)}
+          {statusLabel(pane.agent_status, waitingReason(pane))}
         </span>
       ) : null}
       {pinned ? (
@@ -9068,6 +9096,7 @@ function AgentRow({
       type="button"
       data-active={active}
       data-status={pane.agent_status}
+      data-waiting-reason={waitingReason(pane)}
       style={{ animationDelay: `${Math.min(index, 14) * 22}ms` }}
       {...press}
     >
@@ -9084,7 +9113,7 @@ function AgentRow({
       </span>
       {isLoud(pane.agent_status) ? (
         <span className="pane-word" data-status={pane.agent_status}>
-          {statusLabel(pane.agent_status)}
+          {statusLabel(pane.agent_status, waitingReason(pane))}
         </span>
       ) : null}
     </button>
@@ -9161,11 +9190,11 @@ function DisconnectedBridgeRow({
   );
 }
 
-function StatusBadge({ status }: { status: AgentStatus }) {
+function StatusBadge({ status, reason }: { status: AgentStatus; reason?: WaitingReason }) {
   return (
-    <span className="badge" data-status={status}>
+    <span className="badge" data-status={status} data-waiting-reason={reason}>
       <span className="dot" data-status={status} />
-      {statusLabel(status)}
+      {statusLabel(status, reason)}
     </span>
   );
 }
@@ -9620,14 +9649,17 @@ function isTouchInputViewport() {
 
 function summary(panes: PaneInfo[]) {
   const blocked = panes.filter((pane) => pane.agent_status === "blocked").length;
-  const waiting = panes.filter((pane) => pane.agent_status === "waiting").length;
+  const needsYou = panes.filter((pane) => waitingReason(pane) === "needs_you").length;
+  const background = panes.filter((pane) => waitingReason(pane) === "background").length;
   const done = panes.filter((pane) => pane.agent_status === "done").length;
   const working = panes.filter((pane) => pane.agent_status === "working").length;
   return blocked
     ? `${blocked} blocked`
-    : waiting
-      ? `${waiting} waiting`
-      : done
+    : needsYou
+      ? `${needsYou} need you`
+      : background
+        ? `${background} background`
+        : done
         ? `${done} done`
         : working
           ? `${working} working`

@@ -318,9 +318,36 @@ export function sortPanesForPicker(panes: PaneInfo[]) {
   });
 }
 
-export function statusLabel(status: AgentStatus) {
+/** Why a waiting pane waits: its own background work, or the user. */
+export type WaitingReason = "background" | "needs_you";
+
+/** Only an explicit "background" reason is background; any other wait needs the user. */
+export function waitingReason(pane: Pick<PaneInfo, "agent_status" | "waiting_for">) {
+  if (pane.agent_status !== "waiting") {
+    return undefined;
+  }
+  return pane.waiting_for === "background" ? "background" : "needs_you";
+}
+
+/** Roll-up reason for several panes: needs-you wins over background. */
+export function aggregateWaitingReason(panes: PaneInfo[]): WaitingReason | undefined {
+  let reason: WaitingReason | undefined;
+  for (const pane of panes) {
+    const paneReason = waitingReason(pane);
+    if (paneReason === "needs_you") {
+      return paneReason;
+    }
+    reason = paneReason ?? reason;
+  }
+  return reason;
+}
+
+export function statusLabel(status: AgentStatus, reason?: WaitingReason) {
   if (status === "unknown") {
     return "idle";
+  }
+  if (status === "waiting") {
+    return reason === "background" ? "background" : "needs you";
   }
   return status;
 }
