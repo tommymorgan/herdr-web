@@ -762,6 +762,7 @@ fn worktree_request_and_response_round_trip() {
                 terminal_title_stripped: None,
                 display_agent: None,
                 agent_status: AgentStatus::Unknown,
+                waiting_for: None,
                 state_labels: HashMap::new(),
                 tokens: HashMap::new(),
                 agent_session: None,
@@ -1190,6 +1191,7 @@ fn create_response_round_trips_with_root_pane() {
                 terminal_title_stripped: None,
                 display_agent: None,
                 agent_status: AgentStatus::Unknown,
+                waiting_for: None,
                 state_labels: HashMap::new(),
                 tokens: HashMap::new(),
                 agent_session: None,
@@ -1335,4 +1337,51 @@ fn popup_close_request_round_trips() {
 
     assert_eq!(json["method"], "popup.close");
     assert_eq!(json["params"], serde_json::json!({}));
+}
+
+fn trailboss_pane_json(waiting_for: Option<&str>) -> serde_json::Value {
+    let mut pane = serde_json::json!({
+        "pane_id": "p1",
+        "terminal_id": "t1",
+        "workspace_id": "w1",
+        "tab_id": "tab1",
+        "focused": false,
+        "agent_status": "waiting",
+        "revision": 1
+    });
+    if let Some(reason) = waiting_for {
+        pane["waiting_for"] = serde_json::json!(reason);
+    }
+    pane
+}
+
+#[test]
+fn pane_info_keeps_trailboss_waiting_reason() {
+    for reason in ["background", "question", "a-future-reason"] {
+        let pane: PaneInfo = serde_json::from_value(trailboss_pane_json(Some(reason)))
+            .unwrap_or_else(|err| panic!("waiting_for {reason} rejected: {err}"));
+        assert_eq!(pane.waiting_for.as_deref(), Some(reason));
+        let json = serde_json::to_value(&pane).unwrap();
+        assert_eq!(json["waiting_for"], reason);
+    }
+}
+
+#[test]
+fn pane_info_without_waiting_reason_omits_it() {
+    let pane: PaneInfo = serde_json::from_value(trailboss_pane_json(None)).unwrap();
+    assert_eq!(pane.waiting_for, None);
+    let json = serde_json::to_value(&pane).unwrap();
+    assert!(json.get("waiting_for").is_none());
+}
+
+#[test]
+fn agent_status_changed_event_keeps_trailboss_waiting_reason() {
+    let event: PaneAgentStatusChangedEvent = serde_json::from_value(serde_json::json!({
+        "pane_id": "p1",
+        "workspace_id": "w1",
+        "agent_status": "waiting",
+        "waiting_for": "question"
+    }))
+    .unwrap();
+    assert_eq!(event.waiting_for.as_deref(), Some("question"));
 }

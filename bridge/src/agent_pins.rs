@@ -427,6 +427,7 @@ mod tests {
             terminal_title_stripped: None,
             display_agent: Some("Codex".to_string()),
             agent_status: AgentStatus::Idle,
+            waiting_for: None,
             state_labels: HashMap::new(),
             tokens: HashMap::new(),
             scroll: None,

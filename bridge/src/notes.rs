@@ -1395,6 +1395,7 @@ mod tests {
             terminal_title_stripped: None,
             display_agent: None,
             agent_status: AgentStatus::Unknown,
+            waiting_for: None,
             state_labels: Default::default(),
             tokens: Default::default(),
             agent_session: None,

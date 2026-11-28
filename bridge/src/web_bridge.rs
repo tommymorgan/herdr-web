@@ -190,6 +190,8 @@ enum ActivityMessage {
         pane_id: String,
         workspace_id: String,
         agent_status: AgentStatus,
+        /// Trailboss wait reason; `None` means any wait that needs the user.
+        waiting_for: Option<String>,
         agent: Option<String>,
         title: Option<String>,
         display_agent: Option<String>,
@@ -4078,6 +4080,7 @@ fn run_agent_activity_subscription(
         return Ok(());
     };
     observe_agent_activity_snapshot(state, &baseline);
+    let mut waiting_reasons = WaitingReasons::from_panes(&baseline);
 
     loop {
         if drain_resubscribe_signals(resubscribe_rx) {
@@ -4090,7 +4093,10 @@ fn run_agent_activity_subscription(
         }
         match stream.next_value() {
             Ok(Some(value)) => {
-                if let Some(message) = activity_message_from_subscription_value(value) {
+                if let Some(message) = waiting_reasons.message_from_pane_updated_value(&value) {
+                    let _ = state.activity_tx.send(message);
+                } else if let Some(message) = activity_message_from_subscription_value(value) {
+                    waiting_reasons.observe_message(&message);
                     if let ActivityMessage::PaneAgentStatusChanged {
                         pane_id,
                         agent_status,
@@ -4179,7 +4185,65 @@ fn activity_subscriptions(pane_ids: &[String]) -> Vec<Subscription> {
             pane_id,
             agent_status: None,
         })
+        // Trailboss reports a changed wait reason through pane.updated only.
+        .chain(std::iter::once(Subscription::PaneUpdated {}))
         .collect()
+}
+
+/// Last wait reason sent to browsers per pane, so a `pane.updated` that only
+/// changes `waiting_for` becomes an activity message and other updates do not.
+#[derive(Debug, Default)]
+struct WaitingReasons {
+    by_pane: HashMap<String, Option<String>>,
+}
+
+impl WaitingReasons {
+    fn from_panes(panes: &[PaneInfo]) -> Self {
+        Self {
+            by_pane: panes
+                .iter()
+                .map(|pane| (pane.pane_id.clone(), pane.waiting_for.clone()))
+                .collect(),
+        }
+    }
+
+    fn observe_message(&mut self, message: &ActivityMessage) {
+        if let ActivityMessage::PaneAgentStatusChanged {
+            pane_id,
+            waiting_for,
+            ..
+        } = message
+        {
+            self.by_pane.insert(pane_id.clone(), waiting_for.clone());
+        }
+    }
+
+    fn message_from_pane_updated_value(
+        &mut self,
+        value: &serde_json::Value,
+    ) -> Option<ActivityMessage> {
+        if value.get("event").and_then(serde_json::Value::as_str) != Some("pane.updated") {
+            return None;
+        }
+        let pane: PaneInfo =
+            serde_json::from_value(value.get("data")?.get("pane")?.clone()).ok()?;
+        let previous = self
+            .by_pane
+            .insert(pane.pane_id.clone(), pane.waiting_for.clone());
+        if previous.flatten() == pane.waiting_for {
+            return None;
+        }
+        Some(ActivityMessage::PaneAgentStatusChanged {
+            pane_id: pane.pane_id,
+            workspace_id: pane.workspace_id,
+            agent_status: pane.agent_status,
+            waiting_for: pane.waiting_for,
+            agent: pane.agent,
+            title: pane.title,
+            display_agent: pane.display_agent,
+            state_labels: pane.state_labels,
+        })
+    }
 }
 
 fn structural_event_subscriptions() -> Vec<Subscription> {
@@ -4221,6 +4285,7 @@ fn activity_message_from_subscription_value(value: serde_json::Value) -> Option<
         pane_id: event.pane_id,
         workspace_id: event.workspace_id,
         agent_status: event.agent_status,
+        waiting_for: event.waiting_for,
         agent: event.agent,
         title: event.title,
         display_agent: event.display_agent,
@@ -5329,7 +5394,131 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(pane_subscriptions, vec!["pane-1", "pane-2"]);
-        assert_eq!(subscriptions.len(), pane_subscriptions.len());
+        assert_eq!(subscriptions.len(), pane_subscriptions.len() + 1);
+        assert!(subscriptions
+            .iter()
+            .any(|subscription| matches!(subscription, Subscription::PaneUpdated {})));
+    }
+
+    #[test]
+    fn activity_message_carries_trailboss_waiting_reason() {
+        let message = activity_message_from_subscription_value(serde_json::json!({
+            "event": "pane.agent_status_changed",
+            "data": {
+                "pane_id": "pane-1",
+                "workspace_id": "workspace-1",
+                "agent_status": "waiting",
+                "waiting_for": "background"
+            }
+        }))
+        .unwrap();
+
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["agent_status"], "waiting");
+        assert_eq!(json["waiting_for"], "background");
+    }
+
+    #[test]
+    fn activity_message_without_waiting_reason_sends_null() {
+        let message = activity_message_from_subscription_value(serde_json::json!({
+            "event": "pane.agent_status_changed",
+            "data": {
+                "pane_id": "pane-1",
+                "workspace_id": "workspace-1",
+                "agent_status": "waiting"
+            }
+        }))
+        .unwrap();
+
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["waiting_for"], serde_json::Value::Null);
+    }
+
+    fn pane_updated_value(agent_status: &str, waiting_for: Option<&str>) -> serde_json::Value {
+        let mut pane = serde_json::to_value(test_pane("pane-1")).unwrap();
+        pane["agent_status"] = serde_json::json!(agent_status);
+        if let Some(reason) = waiting_for {
+            pane["waiting_for"] = serde_json::json!(reason);
+        }
+        serde_json::json!({ "event": "pane.updated", "data": { "pane": pane } })
+    }
+
+    #[test]
+    fn pane_updated_forwards_waiting_reason_change_while_status_stays_waiting() {
+        let mut baseline = test_pane("pane-1");
+        baseline.agent_status = AgentStatus::Waiting;
+        baseline.waiting_for = Some("background".to_string());
+        let mut known = WaitingReasons::from_panes(&[baseline]);
+
+        let message = known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("question")))
+            .expect("reason change must be forwarded");
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["type"], "pane.agent_status_changed");
+        assert_eq!(json["pane_id"], "pane-1");
+        assert_eq!(json["agent_status"], "waiting");
+        assert_eq!(json["waiting_for"], "question");
+
+        assert!(known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("question")))
+            .is_none());
+        let cleared = known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", None))
+            .expect("cleared reason must be forwarded");
+        assert_eq!(
+            serde_json::to_value(&cleared).unwrap()["waiting_for"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn pane_updated_without_waiting_reason_change_is_not_forwarded() {
+        let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
+        assert!(known
+            .message_from_pane_updated_value(&pane_updated_value("idle", None))
+            .is_none());
+        assert!(known
+            .message_from_pane_updated_value(&serde_json::json!({
+                "event": "pane.created",
+                "data": {}
+            }))
+            .is_none());
+    }
+
+    #[test]
+    fn status_event_updates_known_waiting_reason() {
+        let mut known = WaitingReasons::from_panes(&[test_pane("pane-1")]);
+        let message = activity_message_from_subscription_value(serde_json::json!({
+            "event": "pane.agent_status_changed",
+            "data": {
+                "pane_id": "pane-1",
+                "workspace_id": "workspace-1",
+                "agent_status": "waiting",
+                "waiting_for": "question"
+            }
+        }))
+        .unwrap();
+        known.observe_message(&message);
+        assert!(known
+            .message_from_pane_updated_value(&pane_updated_value("waiting", Some("question")))
+            .is_none());
+    }
+
+    #[test]
+    fn snapshot_passes_core_waiting_reason_to_browser() {
+        let mut pane = serde_json::to_value(test_pane("pane-1")).unwrap();
+        pane["agent_status"] = serde_json::json!("waiting");
+        pane["waiting_for"] = serde_json::json!("background");
+        let pane: PaneInfo = serde_json::from_value(pane).unwrap();
+        let snapshot = Snapshot {
+            workspaces: Vec::new(),
+            tabs: Vec::new(),
+            panes: vec![pane],
+            layouts: Vec::new(),
+            selected_pane_id: None,
+        };
+        let json = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(json["panes"][0]["waiting_for"], "background");
     }
 
     #[test]
@@ -5556,6 +5745,7 @@ mod tests {
                 pane_id: "pane-1".to_string(),
                 workspace_id: "workspace-1".to_string(),
                 agent_status: AgentStatus::Working,
+                waiting_for: None,
                 agent: Some("codex".to_string()),
                 title: None,
                 display_agent: None,
@@ -5723,6 +5913,7 @@ mod tests {
             terminal_title_stripped: None,
             display_agent: None,
             agent_status: AgentStatus::Idle,
+            waiting_for: None,
             state_labels: HashMap::new(),
             tokens: HashMap::new(),
             agent_session: None,
@@ -6704,6 +6895,7 @@ mod tests {
             terminal_title_stripped: None,
             display_agent: None,
             agent_status: AgentStatus::Idle,
+            waiting_for: None,
             state_labels: HashMap::new(),
             tokens: HashMap::new(),
             agent_session: None,
