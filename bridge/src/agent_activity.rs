@@ -530,6 +530,7 @@ mod tests {
             waiting_for: None,
             state_labels: HashMap::new(),
             tokens: HashMap::new(),
+            restore_error: None,
             scroll: None,
             revision: 1,
         }

@@ -1,12 +1,55 @@
 # Changelog
 
-## Waiting-status compatibility (2026-10-22)
+## [Unreleased]
 
-- Keep Trailboss sessions accessible when an agent reports `waiting`; preserve the
-  status in snapshots, activity events and activity history instead of rejecting
-  the entire response.
-- Show waiting agents in blue, include them in active-only lists and prioritize
-  them ahead of working agents in attention and status summaries.
+### Breaking Changes
+
+### Added
+
+- Show Trailboss wait reasons: background waits are blue and all other waits are violet.
+  The bridge passes the optional `waiting_for` reason through snapshots, activity events and
+  pane updates, and looks it up once when a waiting status event omits it. Needs-you waits take
+  precedence over background waits in tab and space summaries.
+
+### Changed
+
+### Fixed
+
+- Keep Trailboss sessions accessible when an agent reports `waiting`; preserve the status in
+  snapshots, activity events and activity history instead of rejecting the entire response.
+  Waiting agents stay in active-only lists and come ahead of working agents in attention and
+  status summaries.
+
+### Removed
+
+## [0.6.2] - 2026-10-07
+
+### Added
+
+- Allow configured bridge URLs to include a reverse-proxy path prefix for same-origin multi-bridge
+  deployments. [PR #94](https://github.com/kcosr/herdr-web/pull/94), contributed by
+  [Will Hampson (@Whamp)](https://github.com/Whamp).
+
+### Changed
+
+- Refresh vendored Herdr compatibility to v0.9.3, retaining terminal protocol 22 and the
+  v0.9.0 runtime minimum. [PR #95](https://github.com/kcosr/herdr-web/pull/95).
+- Automatically increment Android `versionCode` and stamp `versionName` in the tagged release
+  commit, keeping repeated builds of that release on the same Android version.
+  [PR #91](https://github.com/kcosr/herdr-web/pull/91).
+- Document APK package, signature, alignment, and update-signer checks, and clarify debug signing.
+  [PR #91](https://github.com/kcosr/herdr-web/pull/91) by
+  [Will Hampson (@Whamp)](https://github.com/Whamp).
+
+### Fixed
+
+- Recover structural and activity event streams after lost events or disconnects, refresh
+  snapshots on resubscription, and release disconnected browser readers.
+  [PR #95](https://github.com/kcosr/herdr-web/pull/95).
+- Send protocol-level pings on idle browser WebSockets and close connections that do not return peer
+  traffic within 15 seconds, removing dead transports without claiming to detect frozen JavaScript.
+  [PR #93](https://github.com/kcosr/herdr-web/pull/93), contributed by
+  [Will Hampson (@Whamp)](https://github.com/Whamp).
 
 ## [0.6.1] - 2026-09-12
 
