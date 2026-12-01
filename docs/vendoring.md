@@ -128,9 +128,12 @@ HERDR_SRC="$HERDR_SRC" scripts/check-vendor.sh
 ```
 
 The optional `HERDR_SRC` mode exact-compares unmodified schema files and the terminal wire protocol
-production body (excluding the upstream test module). Locally adapted files are intentionally excluded from exact comparison and must be reviewed
-manually during refresh. `PopupSize` is compared with only the documented visibility adaptation
-allowed.
+production body (excluding the upstream test module). `tests.rs`, `tabs.rs` and `workspaces.rs`
+under `api/schema` are locally adapted, excluded from comparison and must be reviewed manually
+during refresh. `PopupSize` is compared with only the documented visibility adaptation allowed.
+`api/schema/common.rs`, `api/schema/panes.rs`, `api/schema/events.rs` and the `protocol/wire.rs`
+production body are compared with only the documented Trailboss wait-reason extension removed;
+any other difference fails the audit.
 
 5. Re-run validation:
 
@@ -201,6 +204,9 @@ aggregate status, with needs-you waits ahead of background waits. Blocked
 retains priority.
 
 These are intentional Trailboss extensions to the upstream v0.9.3 baseline.
-The optional `HERDR_SRC` exact-drift audit reports the differences in
-`api/schema/common.rs` and the JSON status decoder in `protocol/wire.rs`; review
-these documented extensions rather than replacing them with the upstream enums.
+The extension touches four vendored files: the `Waiting` status variants in
+`api/schema/common.rs`, the `waiting_for` fields in `api/schema/panes.rs` and
+`api/schema/events.rs`, and the `"waiting"` JSON status mapping in
+`protocol/wire.rs`. The optional `HERDR_SRC` drift audit removes exactly these
+lines before comparing and fails on any other difference. Keep them during a
+refresh rather than replacing them with the upstream definitions.

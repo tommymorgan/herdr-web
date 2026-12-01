@@ -108,9 +108,61 @@ if [[ -n "${HERDR_SRC:-}" ]]; then
     fi
   }
 
+  # Removes only the documented Trailboss wait-reason extension from a compat
+  # file: the `Waiting` status variant after `Unknown`, the `waiting_for` field
+  # with its serde attribute and `/// Trailboss extension` doc comment, and the
+  # `"waiting"` JSON status mapping. Any other difference still fails the audit.
+  strip_trailboss_waiting() {
+    awk '
+      { line[NR] = $0 }
+      END {
+        for (i = 1; i <= NR; i++) {
+          if (line[i] == "    Waiting," && line[i - 1] == "    Unknown,") {
+            drop[i] = 1
+          }
+          if (line[i] == "        \"waiting\" => crate::api::schema::AgentStatus::Waiting,") {
+            drop[i] = 1
+          }
+          if (line[i] == "    pub waiting_for: Option<String>,") {
+            drop[i] = 1
+            j = i - 1
+            if (line[j] == "    #[serde(default, skip_serializing_if = \"Option::is_none\")]") {
+              drop[j] = 1
+              j--
+            }
+            first_doc = 0
+            for (k = j; k >= 1 && line[k] ~ /^    \/\/\//; k--) {
+              first_doc = k
+            }
+            if (first_doc && line[first_doc] ~ /^    \/\/\/ Trailboss extension/) {
+              for (k = first_doc; k <= j; k++) {
+                drop[k] = 1
+              }
+            }
+          }
+        }
+        for (i = 1; i <= NR; i++) {
+          if (!drop[i]) {
+            print line[i]
+          }
+        }
+      }
+    ' "$1"
+  }
+
+  compare_trailboss_schema() {
+    local rel="src/api/schema/$1"
+    if ! diff -q "$HERDR_SRC/$rel" <(strip_trailboss_waiting "$COMPAT/$rel") >/dev/null; then
+      echo "Herdr compatibility copy drifted from HERDR_SRC beyond the Trailboss wait-reason extension: $rel" >&2
+      diff -u "$HERDR_SRC/$rel" <(strip_trailboss_waiting "$COMPAT/$rel") | sed -n '1,120p' >&2
+      exit 1
+    fi
+  }
+
   compare_wire_body() {
-    # Production wire definitions remain exact. Tests live in a separate local
-    # module so host keyboard-encoder tests do not pull terminal runtime into the shim.
+    # Production wire definitions match upstream except the Trailboss
+    # `"waiting"` status mapping. Tests live in a separate local module so host
+    # keyboard-encoder tests do not pull terminal runtime into the shim.
     local wire_file
     for wire_file in "$HERDR_SRC/src/protocol/wire.rs" "$COMPAT/src/protocol/wire.rs"; do
       if ! grep -q '^use std::collections::HashMap;' "$wire_file"; then
@@ -120,12 +172,12 @@ if [[ -n "${HERDR_SRC:-}" ]]; then
     done
     if ! diff -q \
       <(awk '/^#\[cfg\(test\)\]$/{exit} seen || /^use std::collections::HashMap;/{seen=1} seen {print}' "$HERDR_SRC/src/protocol/wire.rs") \
-      <(awk '/^#\[cfg\(test\)\]$/{exit} seen || /^use std::collections::HashMap;/{seen=1} seen {print}' "$COMPAT/src/protocol/wire.rs") \
+      <(strip_trailboss_waiting "$COMPAT/src/protocol/wire.rs" | awk '/^#\[cfg\(test\)\]$/{exit} seen || /^use std::collections::HashMap;/{seen=1} seen {print}') \
       >/dev/null; then
-      echo "Herdr protocol wire copy drifted from HERDR_SRC" >&2
+      echo "Herdr protocol wire copy drifted from HERDR_SRC beyond the Trailboss wait-reason extension" >&2
       diff -u \
         <(awk '/^#\[cfg\(test\)\]$/{exit} seen || /^use std::collections::HashMap;/{seen=1} seen {print}' "$HERDR_SRC/src/protocol/wire.rs") \
-        <(awk '/^#\[cfg\(test\)\]$/{exit} seen || /^use std::collections::HashMap;/{seen=1} seen {print}' "$COMPAT/src/protocol/wire.rs") \
+        <(strip_trailboss_waiting "$COMPAT/src/protocol/wire.rs" | awk '/^#\[cfg\(test\)\]$/{exit} seen || /^use std::collections::HashMap;/{seen=1} seen {print}') \
         | sed -n '1,120p' >&2
       exit 1
     fi
@@ -160,6 +212,10 @@ if [[ -n "${HERDR_SRC:-}" ]]; then
     file_name="$(basename "$upstream_schema_file")"
     case "$file_name" in
       tests.rs|tabs.rs|workspaces.rs)
+        continue
+        ;;
+      common.rs|panes.rs|events.rs)
+        compare_trailboss_schema "$file_name"
         continue
         ;;
     esac

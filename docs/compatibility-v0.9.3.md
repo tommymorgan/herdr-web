@@ -22,8 +22,10 @@ remains v0.9.0 because the bridge's existing commands retain their contracts.
   reviewed; their source did not change between these tags. The upstream client's new deadline
   status reader does not replace the bridge's adapted timeout implementation.
 
-The production wire body, unmodified schemas, input model, and adapted `PopupSize` still pass
-the exact tagged-source comparison in `scripts/check-vendor.sh`. See [vendoring.md](vendoring.md)
+The production wire body, unmodified schemas, input model, and adapted `PopupSize` pass the
+tagged-source comparison in `scripts/check-vendor.sh`. The wire body and `common.rs`, `panes.rs`
+and `events.rs` schemas differ from the tag only by the documented Trailboss wait-reason extension,
+which the comparison allows. See [vendoring.md](vendoring.md)
 for the mapping and intentionally excluded native terminal tests.
 
 ## Event recovery
