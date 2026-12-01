@@ -25,7 +25,9 @@ Herdr activity subscriptions.
 The activity watcher:
 
 - reads the current pane set with `pane.list`
-- subscribes to Herdr `pane.agent_status_changed` events for each current pane
+- subscribes to Herdr `pane.agent_status_changed` events for each current pane, plus one
+  `pane.updated` subscription for all panes so it sees Trailboss wait-reason changes that arrive
+  without a status change
 - waits for the subscription acknowledgement, then reads and validates a fresh pane baseline
 - broadcasts `resync_required` after establishing that baseline
 - converts Herdr subscription events into compact web-facing activity messages
@@ -43,7 +45,7 @@ that subscription was disconnected.
 flowchart LR
   subgraph Herdr["Herdr daemon"]
     PaneList["pane.list"]
-    ActivityEvents["events.subscribe<br/>pane.agent_status_changed"]
+    ActivityEvents["events.subscribe<br/>pane.agent_status_changed per pane<br/>pane.updated for all panes"]
     StructuralEvents["events.subscribe<br/>workspace/tab/pane/worktree events"]
   end
 
