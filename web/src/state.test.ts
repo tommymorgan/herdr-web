@@ -16,6 +16,7 @@ import {
   statusLabel,
   waitingReason,
   aggregateWaitingReason,
+  paneSummary,
 } from "./state";
 import type { PaneInfo, Snapshot, TabInfo, WorkspaceInfo } from "./types";
 
@@ -466,33 +467,49 @@ describe("Trailboss wait reasons", () => {
     ...(waiting_for === undefined ? {} : { waiting_for }),
   });
 
-  it("only background and monitor waits are background; every other wait needs the user", () => {
+  it("background is background, monitor is monitor, every other wait needs the user", () => {
     expect(waitingReason(waiting("a", "background"))).toBe("background");
-    expect(waitingReason(waiting("a", "monitor"))).toBe("background");
+    expect(waitingReason(waiting("a", "monitor"))).toBe("monitor");
     expect(waitingReason(waiting("a", "question"))).toBe("needs_you");
     expect(waitingReason(waiting("a"))).toBe("needs_you");
     expect(waitingReason(waiting("a", "a-future-reason"))).toBe("needs_you");
     expect(waitingReason({ ...pane("a", false, "working"), waiting_for: "background" })).toBeUndefined();
+    expect(waitingReason({ ...pane("a", false, "working"), waiting_for: "monitor" })).toBeUndefined();
   });
 
-  it("needs-you wins over background in aggregates", () => {
+  it("rolls up needs-you over background over monitor", () => {
     expect(aggregateWaitingReason([waiting("a", "background"), waiting("b", "question")])).toBe("needs_you");
     expect(aggregateWaitingReason([waiting("a", "background"), waiting("b")])).toBe("needs_you");
     expect(aggregateWaitingReason([waiting("a", "background"), waiting("b", "background")])).toBe(
       "background",
     );
     expect(aggregateWaitingReason([waiting("a", "monitor"), waiting("b", "background")])).toBe("background");
+    expect(aggregateWaitingReason([waiting("a", "background"), waiting("b", "monitor")])).toBe("background");
     expect(aggregateWaitingReason([waiting("a", "monitor"), waiting("b", "question")])).toBe("needs_you");
+    expect(aggregateWaitingReason([waiting("a", "monitor"), waiting("b", "monitor")])).toBe("monitor");
+    expect(aggregateWaitingReason([waiting("a", "monitor"), pane("b", false, "idle")])).toBe("monitor");
     expect(aggregateWaitingReason([waiting("a", "background"), pane("b", false, "working")])).toBe(
       "background",
     );
     expect(aggregateWaitingReason([pane("a", false, "working")])).toBeUndefined();
   });
 
-  it("names the two waits differently", () => {
+  it("names each wait differently", () => {
     expect(statusLabel("waiting", "background")).toBe("background");
+    expect(statusLabel("waiting", "monitor")).toBe("monitor");
     expect(statusLabel("waiting", "needs_you")).toBe("needs you");
     expect(statusLabel("waiting")).toBe("needs you");
     expect(statusLabel("working", "background")).toBe("working");
+    expect(statusLabel("working", "monitor")).toBe("working");
+  });
+
+  it("summarizes the header by precedence and never counts monitor as needs-you", () => {
+    expect(paneSummary([waiting("a", "monitor"), waiting("b", "monitor")])).toBe("2 monitor");
+    expect(paneSummary([waiting("a", "monitor"), waiting("b", "background")])).toBe("1 background");
+    expect(paneSummary([waiting("a", "monitor"), waiting("b", "question")])).toBe("1 need you");
+    expect(paneSummary([waiting("a", "monitor"), pane("b", false, "blocked")])).toBe("1 blocked");
+    expect(paneSummary([waiting("a", "monitor"), pane("b", false, "working")])).toBe("1 monitor");
+    expect(paneSummary([pane("a", false, "working"), pane("b", false, "done")])).toBe("1 done");
+    expect(paneSummary([pane("a", false, "idle")])).toBeNull();
   });
 });

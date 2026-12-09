@@ -197,6 +197,7 @@ import {
   statusLabel,
   waitingReason,
   aggregateWaitingReason,
+  paneSummary,
   type WaitingReason,
 } from "./state";
 import type {
@@ -6353,7 +6354,7 @@ function Switcher({
     entry.snapshot.panes.filter((pane) => pane.workspace_id === entry.workspace.workspace_id),
   );
   const roll = aggregateStatus(panes);
-  const headerSummary = summary(panes);
+  const headerSummary = paneSummary(panes);
   const bridgeBlocked =
     bridgeViews.length === 0 ||
     (hostScope === "selected" && (!selectedBridgeView || !bridgeCanConnect));
@@ -9645,25 +9646,6 @@ function isTouchInputViewport() {
     return false;
   }
   return window.matchMedia(TOUCH_INPUT_QUERY).matches || navigator.maxTouchPoints > 0;
-}
-
-function summary(panes: PaneInfo[]) {
-  const blocked = panes.filter((pane) => pane.agent_status === "blocked").length;
-  const needsYou = panes.filter((pane) => waitingReason(pane) === "needs_you").length;
-  const background = panes.filter((pane) => waitingReason(pane) === "background").length;
-  const done = panes.filter((pane) => pane.agent_status === "done").length;
-  const working = panes.filter((pane) => pane.agent_status === "working").length;
-  return blocked
-    ? `${blocked} blocked`
-    : needsYou
-      ? `${needsYou} need you`
-      : background
-        ? `${background} background`
-        : done
-        ? `${done} done`
-        : working
-          ? `${working} working`
-          : null;
 }
 
 function stageBreadcrumb(

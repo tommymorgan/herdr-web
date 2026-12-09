@@ -935,20 +935,32 @@ button {
   background: var(--st-unknown);
 }
 
-/* Trailboss wait reason: blue for background work, violet when the user is needed.
-   Set on a row, badge or dot; nested dots and words inherit the color. */
+/* Trailboss wait reason: solid blue for background work, a hollow blue ring for a
+   monitor-only wait, violet when the user is needed.
+   Set on a row, badge or dot; nested dots and words inherit the color and shape. */
 [data-waiting-reason="background"] {
   --st-waiting: var(--st-waiting-background);
+  --st-waiting-fill: var(--st-waiting);
+  --st-waiting-radius: 3px;
+}
+[data-waiting-reason="monitor"] {
+  --st-waiting: var(--st-waiting-background);
+  --st-waiting-fill: transparent;
+  --st-waiting-radius: 999px;
 }
 [data-waiting-reason="needs_you"] {
   --st-waiting: var(--st-waiting-needs-you);
+  --st-waiting-fill: var(--st-waiting);
+  --st-waiting-radius: 3px;
 }
 
 .dot[data-status="blocked"] {
   background: var(--st-blocked);
 }
 .dot[data-status="waiting"] {
-  background: var(--st-waiting);
+  border: 2px solid var(--st-waiting);
+  border-radius: var(--st-waiting-radius, 3px);
+  background: var(--st-waiting-fill, var(--st-waiting));
 }
 .dot[data-status="working"] {
   background: var(--st-working);

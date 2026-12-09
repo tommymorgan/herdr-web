@@ -318,23 +318,26 @@ export function sortPanesForPicker(panes: PaneInfo[]) {
   });
 }
 
-/** Why a waiting pane waits: its own background work, or the user. */
-export type WaitingReason = "background" | "needs_you";
+/** Why a waiting pane waits: its own background work, a condition monitor, or the user. */
+export type WaitingReason = "background" | "monitor" | "needs_you";
 
-/** Trailboss reasons that mean the agent waits on its own work, not the user. */
-const agentOwnedWaitReasons = new Set(["background", "monitor"]);
+/** Roll-up precedence: needs-you beats background, which beats a monitor-only wait. */
+const waitingReasonRank: Record<WaitingReason, number> = { needs_you: 0, background: 1, monitor: 2 };
 
-/** Background and monitor reasons are background; any other wait needs the user. */
-export function waitingReason(pane: Pick<PaneInfo, "agent_status" | "waiting_for">) {
+/** Background and monitor keep their own reason; any other wait needs the user. */
+export function waitingReason(
+  pane: Pick<PaneInfo, "agent_status" | "waiting_for">,
+): WaitingReason | undefined {
   if (pane.agent_status !== "waiting") {
     return undefined;
   }
-  return pane.waiting_for !== undefined && agentOwnedWaitReasons.has(pane.waiting_for)
-    ? "background"
-    : "needs_you";
+  if (pane.waiting_for === "background" || pane.waiting_for === "monitor") {
+    return pane.waiting_for;
+  }
+  return "needs_you";
 }
 
-/** Roll-up reason for several panes: needs-you wins over background. */
+/** Roll-up reason for several panes: needs-you, then background, then monitor. */
 export function aggregateWaitingReason(panes: PaneInfo[]): WaitingReason | undefined {
   let reason: WaitingReason | undefined;
   for (const pane of panes) {
@@ -342,7 +345,9 @@ export function aggregateWaitingReason(panes: PaneInfo[]): WaitingReason | undef
     if (paneReason === "needs_you") {
       return paneReason;
     }
-    reason = paneReason ?? reason;
+    if (paneReason && (!reason || waitingReasonRank[paneReason] < waitingReasonRank[reason])) {
+      reason = paneReason;
+    }
   }
   return reason;
 }
@@ -352,9 +357,26 @@ export function statusLabel(status: AgentStatus, reason?: WaitingReason) {
     return "idle";
   }
   if (status === "waiting") {
-    return reason === "background" ? "background" : "needs you";
+    return reason === "background" || reason === "monitor" ? reason : "needs you";
   }
   return status;
+}
+
+/** Header summary: the count of the most urgent state present, or null when all are quiet. */
+export function paneSummary(panes: PaneInfo[]) {
+  const blocked = panes.filter((pane) => pane.agent_status === "blocked").length;
+  const needsYou = panes.filter((pane) => waitingReason(pane) === "needs_you").length;
+  const background = panes.filter((pane) => waitingReason(pane) === "background").length;
+  const monitor = panes.filter((pane) => waitingReason(pane) === "monitor").length;
+  const done = panes.filter((pane) => pane.agent_status === "done").length;
+  const working = panes.filter((pane) => pane.agent_status === "working").length;
+  if (blocked) return `${blocked} blocked`;
+  if (needsYou) return `${needsYou} need you`;
+  if (background) return `${background} background`;
+  if (monitor) return `${monitor} monitor`;
+  if (done) return `${done} done`;
+  if (working) return `${working} working`;
+  return null;
 }
 
 /** Blocked, waiting and done are the states that want the user's attention. */
