@@ -45,7 +45,7 @@ export type PaneInfo = {
   terminal_title_stripped?: string;
   display_agent?: string;
   agent_status: AgentStatus;
-  /** Trailboss wait reason: "background", "question" or a future string. */
+  /** Trailboss wait reason: "background", "monitor", "question" or a future string. */
   waiting_for?: string;
   state_labels?: Record<string, string>;
   revision: number;

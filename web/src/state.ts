@@ -321,12 +321,17 @@ export function sortPanesForPicker(panes: PaneInfo[]) {
 /** Why a waiting pane waits: its own background work, or the user. */
 export type WaitingReason = "background" | "needs_you";
 
-/** Only an explicit "background" reason is background; any other wait needs the user. */
+/** Trailboss reasons that mean the agent waits on its own work, not the user. */
+const agentOwnedWaitReasons = new Set(["background", "monitor"]);
+
+/** Background and monitor reasons are background; any other wait needs the user. */
 export function waitingReason(pane: Pick<PaneInfo, "agent_status" | "waiting_for">) {
   if (pane.agent_status !== "waiting") {
     return undefined;
   }
-  return pane.waiting_for === "background" ? "background" : "needs_you";
+  return pane.waiting_for !== undefined && agentOwnedWaitReasons.has(pane.waiting_for)
+    ? "background"
+    : "needs_you";
 }
 
 /** Roll-up reason for several panes: needs-you wins over background. */

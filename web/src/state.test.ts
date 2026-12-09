@@ -466,8 +466,9 @@ describe("Trailboss wait reasons", () => {
     ...(waiting_for === undefined ? {} : { waiting_for }),
   });
 
-  it("only a background wait is background; every other wait needs the user", () => {
+  it("only background and monitor waits are background; every other wait needs the user", () => {
     expect(waitingReason(waiting("a", "background"))).toBe("background");
+    expect(waitingReason(waiting("a", "monitor"))).toBe("background");
     expect(waitingReason(waiting("a", "question"))).toBe("needs_you");
     expect(waitingReason(waiting("a"))).toBe("needs_you");
     expect(waitingReason(waiting("a", "a-future-reason"))).toBe("needs_you");
@@ -480,6 +481,8 @@ describe("Trailboss wait reasons", () => {
     expect(aggregateWaitingReason([waiting("a", "background"), waiting("b", "background")])).toBe(
       "background",
     );
+    expect(aggregateWaitingReason([waiting("a", "monitor"), waiting("b", "background")])).toBe("background");
+    expect(aggregateWaitingReason([waiting("a", "monitor"), waiting("b", "question")])).toBe("needs_you");
     expect(aggregateWaitingReason([waiting("a", "background"), pane("b", false, "working")])).toBe(
       "background",
     );
